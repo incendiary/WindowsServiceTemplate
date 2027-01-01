@@ -1,31 +1,46 @@
-using System.IO;
+using System.Diagnostics;
 using System.ServiceProcess;
 
-namespace MyWindowsService
+namespace MyWindowsService;
+
+public sealed class FileWriterService : ServiceBase
 {
-    public class FileWriterService : ServiceBase
+    // Must match the install name in the README; it is also the event log source.
+    public const string Name = "MyFileWriterService";
+
+    private readonly FileWriter _writer;
+
+    public FileWriterService() : this(FileWriter.DefaultPath)
     {
-        private readonly string _outputPath;
+    }
 
-        public FileWriterService(string outputPath = @"C:\test.txt")
+    public FileWriterService(string outputPath)
+    {
+        ServiceName = Name;
+        _writer = new FileWriter(outputPath);
+    }
+
+    protected override void OnStart(string[] args)
+    {
+        try
         {
-            _outputPath = outputPath;
+            _writer.Write();
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                EventLog.WriteEntry($"Start failed writing to '{_writer.OutputPath}': {ex.Message}", EventLogEntryType.Error);
+            }
+            catch (Exception)
+            {
+                // A logging failure must not hide the original error.
+            }
+
+            throw;
         }
 
-        protected override void OnStart(string[] args)
-        {
-            base.OnStart(args);
-            WriteToFile();
-        }
-
-        internal void WriteToFile()
-        {
-            File.WriteAllText(_outputPath, "hello world");
-        }
-
-        protected override void OnStop()
-        {
-            base.OnStop();
-        }
+        // OnStart must return promptly. Start long-running work here as a background task
+        // with a CancellationToken, and override OnStop to cancel it and wait a bounded time.
     }
 }
