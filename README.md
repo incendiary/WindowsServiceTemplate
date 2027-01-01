@@ -1,6 +1,6 @@
 # WindowsServiceTemplate
 
-A minimal C# (.NET 8) Windows Service template demonstrating the classic `ServiceBase` pattern. Intended as a starting point — clone it, rename the namespace, and add your own logic to `OnStart` and `OnStop`.
+A minimal C# (.NET 10) Windows Service template demonstrating the classic `ServiceBase` pattern. Intended as a starting point: clone it, rename the namespace, and replace the example work with your own.
 
 > **Note:** This repository was prepared with heavy assistance from Claude Code (Anthropic). Things should work, but in some cases the output hasn't been verified on a live Windows machine. PRs and fixes are very welcome.
 
@@ -8,72 +8,90 @@ A minimal C# (.NET 8) Windows Service template demonstrating the classic `Servic
 
 ## What it does
 
-On service start, writes `hello world` to `C:\test.txt`. That's it — the point is the scaffold, not the business logic.
+On each start the service appends one timestamped line to `C:\ProgramData\WindowsServiceTemplate\output.txt` and then idles. It appends rather than overwrites, so earlier output survives a restart. A failed write makes the start fail, and the service tries to record the reason and path in the Application event log.
+
+The point is the scaffold, not the business logic:
+
+| File | Contents |
+|---|---|
+| `Program.cs` | Entry point. From a console it says the service must be installed, and exits non-zero. |
+| `FileWriterService.cs` | The service. Long-running work starts here, in the background, with cancellation. |
+| `FileWriter.cs` | The example work and the one setting, the output path (`DefaultPath`). |
+
+If you change the output path, change the folder in the install steps to match.
 
 ---
 
 ## Prerequisites
 
-- Windows 10/11 or Windows Server 2016+
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8)
-- Visual Studio 2022 **or** the `dotnet` CLI
+- A Windows version that .NET 10 supports
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build; the .NET 10 runtime to run
+- Visual Studio (a version that supports .NET 10) **or** the `dotnet` CLI
 - PowerShell (Administrator) for service installation
 
 ---
 
 ## Setup
 
-### Option A — Visual Studio 2022
+### Build
 
-1. Open the `.sln` (or create a new **Windows Service (.NET)** project and copy in `Program.cs` and `FileWriterService.cs`).
-2. Right-click the project → **Properties** → **Application** → set **Output type** to `Windows Application`.
-3. Build: **Build → Build Solution** (`Ctrl+Shift+B`).
-
-### Option B — dotnet CLI
+Either open `WindowsServiceTemplate.csproj` in Visual Studio and build the solution (`Ctrl+Shift+B`), or run:
 
 ```powershell
-dotnet build -c Release
+dotnet build WindowsServiceTemplate.csproj -c Release
 ```
 
-The executable lands in `bin\Release\net8.0-windows\`.
+### Install the service
 
-### Installing the service
-
-Open PowerShell as **Administrator** and run:
+Open PowerShell as **Administrator** in the repository folder. The service runs as the low-privilege `LocalService` account, from a folder that only administrators can change.
 
 ```powershell
-New-Service `
-  -Name "MyFileWriterService" `
-  -BinaryPathName "C:\path\to\WindowsServiceTemplate.exe" `
+$dir  = "$env:ProgramFiles\WindowsServiceTemplate"
+$data = "$env:ProgramData\WindowsServiceTemplate"
+dotnet publish WindowsServiceTemplate.csproj -c Release -o $dir
+
+# Output folder: SYSTEM and Administrators full control, LocalService modify, nobody else.
+New-Item -ItemType Directory -Force $data
+icacls $data /setowner "*S-1-5-32-544" /T
+icacls $data /reset /T
+icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M"
+
+# The event log source needs an administrator to create it; LocalService cannot.
+if (-not [System.Diagnostics.EventLog]::SourceExists("MyFileWriterService")) {
+    New-EventLog -LogName Application -Source "MyFileWriterService"
+}
+
+New-Service -Name "MyFileWriterService" `
+  -BinaryPathName "`"$dir\WindowsServiceTemplate.exe`"" `
   -DisplayName "My File Writer Service" `
-  -Description "Writes 'hello world' to C:\test.txt on start" `
   -StartupType Automatic
+sc.exe config MyFileWriterService obj= "NT AUTHORITY\LocalService"
 
 Start-Service -Name "MyFileWriterService"
 ```
 
-Replace the path with the actual output directory (`bin\Release\net8.0-windows\` or `bin\Debug\net8.0-windows\`).
+`New-EventLog` is a Windows PowerShell cmdlet, so run these steps in Windows PowerShell 5.1 rather than PowerShell 7. Check that `sc.exe config` reports success before you start the service: until it does, the service is set to run as `LocalSystem`.
 
-### Stopping and uninstalling the service
+### Stop and uninstall the service
 
 ```powershell
-Stop-Service  -Name "MyFileWriterService"
-Remove-Service -Name "MyFileWriterService"
+Stop-Service -Name "MyFileWriterService"
+sc.exe delete MyFileWriterService
 ```
 
-> `Remove-Service` requires PowerShell 6+ or Windows PowerShell on Windows Server 2019+. On older hosts use `sc.exe delete MyFileWriterService`.
+The program, output folder and event log source stay until you remove them.
 
 ---
 
 ## Running tests
 
-> Tests require a Windows host — the project targets `net8.0-windows` due to `ServiceBase` dependencies.
+> The tests that construct the service need Windows, because of `ServiceBase`.
 
 ```powershell
 dotnet test WindowsServiceTemplate.Tests\
 ```
 
-The test suite covers `FileWriterService.WriteToFile()` directly (injected temp path), bypassing the `ServiceBase` lifecycle.
+The tests cover the file work (default path, folder creation, rejected paths, failed and repeated writes) and starting the service. CI also publishes, installs, starts, stops and removes the service on a Windows runner.
 
 ---
 
@@ -91,17 +109,18 @@ After that, hooks run automatically on `git commit`.
 
 ---
 
-## Roadmap
+## Checks
 
-| # | Status | Description |
-|---|--------|-------------|
-| [#1](https://github.com/incendiary/WindowsServiceTemplate/issues/1) | ✅ Done | Add `.gitignore`, `.editorconfig`, and pre-commit hooks |
-| [#2](https://github.com/incendiary/WindowsServiceTemplate/issues/2) | ✅ Done | Update README with setup instructions and roadmap |
-| [#3](https://github.com/incendiary/WindowsServiceTemplate/issues/3) | ✅ Done | Enable branch protection on `main` |
-| [#4](https://github.com/incendiary/WindowsServiceTemplate/issues/4) | ✅ Done | Add unit/integration tests for `FileWriterService` |
+Every pull request, and a weekly run, scans for secrets (GitLeaks and TruffleHog), checks formatting, runs the tests and smoke-tests the installed service.
 
 ---
 
 ## Contributing
 
-PRs welcome. Please run `pre-commit install` before your first commit so the hooks catch formatting and secret issues early.
+PRs welcome. Please install the pre-commit hooks before your first commit.
+
+---
+
+## Authorised use and warranty
+
+Use this only on systems you own or are authorised to manage. It comes with no warranty, and you are responsible for how you use it.
