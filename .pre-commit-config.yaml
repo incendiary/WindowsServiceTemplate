@@ -9,6 +9,12 @@ repos:
       - id: dotnet-format
         name: dotnet format
         language: system
-        entry: dotnet format --verify-no-changes
+        entry: dotnet format WindowsServiceTemplate.csproj --verify-no-changes
+        pass_filenames: false
+        types_or: [c#]
+      - id: dotnet-format-tests
+        name: dotnet format (tests)
+        language: system
+        entry: dotnet format WindowsServiceTemplate.Tests/WindowsServiceTemplate.Tests.csproj --verify-no-changes
         pass_filenames: false
         types_or: [c#]

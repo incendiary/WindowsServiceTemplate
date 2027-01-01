@@ -35,8 +35,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "8.0.x"
-      - name: Build
-        run: dotnet build
+          dotnet-version: "10.0.x"
+      - name: Check formatting
+        run: dotnet format WindowsServiceTemplate.csproj --verify-no-changes
+      - name: Check test formatting
+        run: dotnet format WindowsServiceTemplate.Tests/WindowsServiceTemplate.Tests.csproj --verify-no-changes
+      - name: Install, start and remove the service
+        # Windows PowerShell 5.1, as the README install steps require.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Assert-Ok { if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" } }
+          $name = "MyFileWriterService"
+          $dir  = "$env:ProgramFiles\WindowsServiceTemplate"
+          $data = "$env:ProgramData\WindowsServiceTemplate"
+          dotnet publish WindowsServiceTemplate.csproj -c Release -o $dir; Assert-Ok
+          New-Item -ItemType Directory -Force $data
+          icacls $data /setowner "*S-1-5-32-544" /T /L; Assert-Ok
+          icacls $data /reset /T /L; Assert-Ok
+          icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" /L; Assert-Ok
+          if (-not [System.Diagnostics.EventLog]::SourceExists($name)) { New-EventLog -LogName Application -Source $name }
+          New-Service -Name $name -BinaryPathName "`"$dir\WindowsServiceTemplate.exe`"" -StartupType Automatic
+          sc.exe config $name obj= "NT AUTHORITY\LocalService"; Assert-Ok
+          Start-Service $name
+          $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+          if ($service.StartName -ne "NT AUTHORITY\LocalService") { throw "Runs as $($service.StartName)" }
+          if (-not $service.PathName.StartsWith('"')) { throw "Unquoted path: $($service.PathName)" }
+          if (-not (Select-String -Path "$data\output.txt" -Pattern "Service started" -Quiet)) { throw "No output written" }
+          Stop-Service $name
+          sc.exe delete $name; Assert-Ok
+          if (Get-Service $name -ErrorAction SilentlyContinue) { throw "Service still present" }
+      # After the smoke test: an elevated test run creates the event source, which would hide a broken step above.
       - name: Test
         run: dotnet test WindowsServiceTemplate.Tests/

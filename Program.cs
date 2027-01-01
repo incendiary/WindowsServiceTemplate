@@ -1,12 +1,11 @@
 using System.ServiceProcess;
+using MyWindowsService;
 
-namespace MyWindowsService
+if (Environment.UserInteractive)
 {
-    internal static class Program
-    {
-        private static void Main()
-        {
-            ServiceBase.Run(new ServiceBase[] { new FileWriterService() });
-        }
-    }
+    Console.Error.WriteLine($"{FileWriterService.Name} must be installed as a Windows service; it cannot run from a console.");
+    return 1;
 }
+
+ServiceBase.Run(new FileWriterService());
+return Environment.ExitCode;
