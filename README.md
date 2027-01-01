@@ -46,15 +46,23 @@ dotnet build WindowsServiceTemplate.csproj -c Release
 Open PowerShell as **Administrator** in the repository folder. The service runs as the low-privilege `LocalService` account, from a folder that only administrators can change.
 
 ```powershell
+& {
+$ErrorActionPreference = "Stop"
 $dir  = "$env:ProgramFiles\WindowsServiceTemplate"
 $data = "$env:ProgramData\WindowsServiceTemplate"
 dotnet publish WindowsServiceTemplate.csproj -c Release -o $dir
+if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
 
 # Output folder: SYSTEM and Administrators full control, LocalService modify, nobody else.
 New-Item -ItemType Directory -Force $data
-icacls $data /setowner "*S-1-5-32-544" /T
-icacls $data /reset /T
-icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M"
+# Any user can create folders in ProgramData: never change permissions through a planted link.
+if ((Get-Item $data -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$data is a link. Remove it first." }
+icacls $data /setowner "*S-1-5-32-544" /T /L
+if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $data" }
+icacls $data /reset /T /L
+if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $data" }
+icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" /L
+if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $data" }
 
 # The event log source needs an administrator to create it; LocalService cannot.
 if (-not [System.Diagnostics.EventLog]::SourceExists("MyFileWriterService")) {
@@ -66,11 +74,16 @@ New-Service -Name "MyFileWriterService" `
   -DisplayName "My File Writer Service" `
   -StartupType Automatic
 sc.exe config MyFileWriterService obj= "NT AUTHORITY\LocalService"
+if ($LASTEXITCODE -ne 0) {
+    sc.exe delete MyFileWriterService
+    throw "Could not set the service account, so the service was removed"
+}
 
 Start-Service -Name "MyFileWriterService"
+}
 ```
 
-`New-EventLog` is a Windows PowerShell cmdlet, so run these steps in Windows PowerShell 5.1 rather than PowerShell 7. Check that `sc.exe config` reports success before you start the service: until it does, the service is set to run as `LocalSystem`.
+`New-EventLog` is a Windows PowerShell cmdlet, so run these steps in Windows PowerShell 5.1 rather than PowerShell 7. Paste the whole block, including `& {` and `}`, so that a failed step stops the ones after it.
 
 ### Stop and uninstall the service
 

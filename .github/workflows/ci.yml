@@ -40,8 +40,6 @@ jobs:
         run: dotnet format WindowsServiceTemplate.csproj --verify-no-changes
       - name: Check test formatting
         run: dotnet format WindowsServiceTemplate.Tests/WindowsServiceTemplate.Tests.csproj --verify-no-changes
-      - name: Test
-        run: dotnet test WindowsServiceTemplate.Tests/
       - name: Install, start and remove the service
         # Windows PowerShell 5.1, as the README install steps require.
         shell: powershell
@@ -53,9 +51,9 @@ jobs:
           $data = "$env:ProgramData\WindowsServiceTemplate"
           dotnet publish WindowsServiceTemplate.csproj -c Release -o $dir; Assert-Ok
           New-Item -ItemType Directory -Force $data
-          icacls $data /setowner "*S-1-5-32-544" /T; Assert-Ok
-          icacls $data /reset /T; Assert-Ok
-          icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M"; Assert-Ok
+          icacls $data /setowner "*S-1-5-32-544" /T /L; Assert-Ok
+          icacls $data /reset /T /L; Assert-Ok
+          icacls $data /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" /L; Assert-Ok
           if (-not [System.Diagnostics.EventLog]::SourceExists($name)) { New-EventLog -LogName Application -Source $name }
           New-Service -Name $name -BinaryPathName "`"$dir\WindowsServiceTemplate.exe`"" -StartupType Automatic
           sc.exe config $name obj= "NT AUTHORITY\LocalService"; Assert-Ok
@@ -67,3 +65,6 @@ jobs:
           Stop-Service $name
           sc.exe delete $name; Assert-Ok
           if (Get-Service $name -ErrorAction SilentlyContinue) { throw "Service still present" }
+      # After the smoke test: an elevated test run creates the event source, which would hide a broken step above.
+      - name: Test
+        run: dotnet test WindowsServiceTemplate.Tests/
