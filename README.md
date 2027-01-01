@@ -124,3 +124,9 @@ PRs welcome. Please install the pre-commit hooks before your first commit.
 ## Authorised use and warranty
 
 Use this only on systems you own or are authorised to manage. It comes with no warranty, and you are responsible for how you use it.
+
+---
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE). Free for non-commercial use; contact shivers.ion.0m@icloud.com about anything else.
